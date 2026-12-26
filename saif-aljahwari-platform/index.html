@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>منصة سيف الجهوري</title>
+<meta name="claude:search" content="منصة إدارة داخلية لمؤسسة تبيع الطوب والرخام والرمل. يسجّل فيها الموظفون الفواتير والمخزون والعملاء والمشتريات والمصروفات ويطّلعون على التقارير. واجهة عربية بألوان زرقاء وحمراء وشريط جانبي داكن، مع وضع زائر للعرض فقط.">
 
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;800&display=swap" rel="stylesheet">
@@ -114,6 +115,9 @@ td.num,th.num{direction:ltr;text-align:left;font-variant-numeric:tabular-nums}
 .muted{color:var(--muted)}
 .right{text-align:left}
 
+/* Guest (view only) */
+.ro #view .btn:not(.ro-ok),.ro .modal footer .btn:not([data-x]),.ro .modal .body button{display:none!important}
+.guest-bar{background:var(--blue);color:#fff;text-align:center;padding:6px 12px;font-size:14px;font-weight:600}
 /* Modal */
 .modal-bg{position:fixed;inset:0;background:rgba(10,14,20,.55);display:flex;align-items:flex-start;justify-content:center;padding:40px 16px;z-index:50;overflow:auto}
 .modal{background:var(--card);border-radius:16px;width:100%;max-width:560px;border:1px solid var(--line)}
@@ -165,6 +169,7 @@ td.num,th.num{direction:ltr;text-align:left;font-variant-numeric:tabular-nums}
       <div class="field"><label>كلمة المرور</label><input id="lp" type="password" autocomplete="current-password" autocapitalize="none" autocorrect="off" dir="ltr" required></div>
       <div id="lerr" class="muted" style="color:var(--red);min-height:22px;font-size:13px"></div>
       <button class="btn primary block">تسجيل الدخول</button>
+      <button type="button" class="btn block" style="margin-top:10px" onclick="enterGuest()">الدخول كزائر (عرض فقط، بدون كلمة مرور)</button>
       <p class="muted" style="font-size:12px;margin-top:14px;text-align:center">أول دخول: <b>admin</b> / <b>admin123</b> — غيّرها من صفحة الموظفين<br><a href="javascript:resetAdmin()">نسيت كلمة مرور المدير؟</a></p>
     </form>
   </div>
@@ -185,6 +190,7 @@ td.num,th.num{direction:ltr;text-align:left;font-variant-numeric:tabular-nums}
   </aside>
   <main class="main">
     <div class="strip"></div>
+    <div class="guest-bar hidden" id="guestBar">أنت تتصفح كزائر — عرض فقط ببيانات تجريبية. لا يمكن التعديل.</div>
     <div class="top">
       <button class="btn sm menu-btn" onclick="document.getElementById('side').classList.toggle('open')">☰</button>
       <h2 id="title"></h2>
@@ -204,11 +210,12 @@ document.querySelectorAll('img[src="logo.png"]').forEach(i=>i.src=LOGO);
 const KEY='saj_platform_v1';
 const CATS=['طوب','رخام','رمل','أخرى'];
 const UNITS=['حبة','م²','م³','طن','حمولة','كيس','لوح'];
-const ROLES={admin:'مدير',accountant:'محاسب',sales:'مبيعات',store:'أمين مخزن'};
+const ROLES={guest:'زائر (عرض فقط)',admin:'مدير',accountant:'محاسب',sales:'مبيعات',store:'أمين مخزن'};
 const PAY=['نقدي','تحويل بنكي','بطاقة','آجل'];
 const DELIV=['قيد التجهيز','قيد التوصيل','تم التسليم','استلام من الموقع'];
 const PERMS={
-  admin:['dash','sales','products','customers','purchases','suppliers','expenses','deliveries','reports','users','settings','log'],
+  guest:['dash','sales','products','deliveries','customers','purchases','suppliers','expenses','reports'],
+  admin:['dash','sales','products','customers','purchases','suppliers','expenses','deliveries','reports','users','prefs','log'],
   accountant:['dash','sales','customers','purchases','suppliers','expenses','reports','log'],
   sales:['dash','sales','customers','products','deliveries'],
   store:['dash','products','purchases','suppliers','deliveries'],
@@ -242,7 +249,7 @@ function load(){
   try{const s=localStorage.getItem(KEY);DB=s?JSON.parse(s):seed()}catch(e){DB=seed()}
   const base=seed();for(const k in base) if(DB[k]===undefined) DB[k]=base[k];
 }
-function save(){try{localStorage.setItem(KEY,JSON.stringify(DB))}catch(e){toast('تعذر الحفظ في المتصفح')}}
+function save(){if(GUEST)return;try{localStorage.setItem(KEY,JSON.stringify(DB))}catch(e){toast('تعذر الحفظ في المتصفح')}}
 function log(action){DB.log.unshift({id:uid(),at:new Date().toISOString(),user:ME?ME.name:'-',action});DB.log=DB.log.slice(0,500)}
 
 function sha256(str){
@@ -325,7 +332,7 @@ function confirmBox(msg,fn){modal('تأكيد',`<p>${msg}</p>`,{onSave:()=>{fn()
 const fv=(f,name)=>f.elements[name]?f.elements[name].value.trim():'';
 
 /* ============ Auth ============ */
-let ME=null;
+let ME=null,GUEST=false;
 async function ensureAdminPass(){const a=DB.users.find(u=>u.username==='admin');if(a&&!a.pass){a.pass=await hash('admin123');save()}}
 $('#loginForm').onsubmit=async e=>{
   e.preventDefault();
@@ -339,13 +346,33 @@ $('#loginForm').onsubmit=async e=>{
   ME=user;try{sessionStorage.setItem('saj_me',user.id)}catch(e){}
   log('تسجيل دخول');save();start();
 };
-function resetAdmin(){
-  if(!confirm('إعادة كلمة مرور حساب المدير إلى admin123؟ (لا تُحذف أي بيانات)'))return;
-  let a=DB.users.find(x=>x.username.toLowerCase()==='admin');
+function resetAdmin(){confirmBox('إعادة كلمة مرور حساب المدير إلى admin123؟ (لا تُحذف أي بيانات)',doResetAdmin)}
+function doResetAdmin(){
+    let a=DB.users.find(x=>x.username.toLowerCase()==='admin');
   if(!a){a={id:uid(),name:'المدير العام',username:'admin',role:'admin'};DB.users.push(a)}
   a.active=true;a.role='admin';a.changed=false;hash('admin123').then(h=>{a.pass=h;save();$('#lu').value='admin';$('#lp').value='';$('#lerr').textContent='تمت إعادة التعيين، أدخل admin123'});
 }
-function logout(){try{sessionStorage.removeItem('saj_me')}catch(e){}ME=null;$('#app').classList.add('hidden');$('#login').classList.remove('hidden');$('#lp').value=''}
+function demoData(){
+  const d=seed();const P=d.products,C=d.customers;
+  C.push({id:uid(),name:'شركة البناء الحديث',phone:'9xxxxxxx',address:'مسقط',note:'',opening:0},{id:uid(),name:'مقاولات الوادي',phone:'9xxxxxxx',address:'نزوى',note:'',opening:0},{id:uid(),name:'محمد بن سالم',phone:'9xxxxxxx',address:'السيب',note:'',opening:0});
+  d.suppliers.push({id:uid(),name:'كسارة الجبل',phone:'',items:'رمل، حصى'},{id:uid(),name:'مصنع الطوب الوطني',phone:'',items:'طوب'});
+  const by=['أحمد','خالد','سعيد'],pick=a=>a[Math.floor(Math.random()*a.length)];
+  for(let k=0;k<26;k++){const dt=new Date();dt.setDate(dt.getDate()-Math.floor(k/2));const ds=dt.getFullYear()+'-'+String(dt.getMonth()+1).padStart(2,'0')+'-'+String(dt.getDate()).padStart(2,'0');
+    const lines=[...new Set([pick(P),pick(P)])].map(p=>{const q=p.unit==='حبة'?100*(1+Math.floor(Math.random()*20)):1+Math.floor(Math.random()*30);return {productId:p.id,name:p.name,unit:p.unit,qty:q,price:p.price,cost:p.cost}});
+    const inv={id:uid(),no:d.settings.nextInv++,customerId:pick(C).id,date:ds,method:pick(['نقدي','تحويل بنكي','آجل']),delivStatus:k<4?pick(['قيد التجهيز','قيد التوصيل']):pick(['تم التسليم','استلام من الموقع']),address:pick(['الخوض','بوشر','العامرات','بركاء']),discount:0,delivery:pick([0,5,10]),vatRate:5,paid:0,note:'',lines,by:pick(by),driver:''};
+    if(inv.method!=='آجل')inv.paid=+invTotals(inv).total.toFixed(3);d.invoices.unshift(inv)}
+  d.invoices.sort((a,b)=>b.no-a.no);
+  d.expenses.push({id:uid(),cat:'وقود ونقل',date:today(),amount:42.5,desc:'ديزل الشاحنات',by:'أحمد'},{id:uid(),cat:'رواتب',date:today().slice(0,8)+'01',amount:1800,desc:'رواتب الشهر',by:'المحاسب'});
+  d.purchases.push({id:uid(),supplierId:d.suppliers[0].id,productId:P[6].id,name:P[6].name,unit:P[6].unit,qty:60,cost:3,date:today(),ref:'S-118',by:'أمين المخزن'});
+  return d;
+}
+function enterGuest(){
+  GUEST=true;DB=demoData();ME={id:'guest',name:'زائر',role:'guest'};
+  document.body.classList.add('ro');$('#guestBar').classList.remove('hidden');
+  try{sessionStorage.setItem('saj_me','guest')}catch(e){}
+  start();
+}
+function logout(){if(GUEST){GUEST=false;document.body.classList.remove('ro');$('#guestBar').classList.add('hidden');load()}try{sessionStorage.removeItem('saj_me')}catch(e){}ME=null;$('#app').classList.add('hidden');$('#login').classList.remove('hidden');$('#lp').value=''}
 function toggleTheme(){
   const r=document.documentElement;const cur=r.getAttribute('data-theme');
   const dark=cur?cur==='dark':matchMedia('(prefers-color-scheme: dark)').matches;
@@ -366,7 +393,7 @@ const PAGES=[
   ['reports','التقارير',ic('<path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 6-6"/>')],
   ['users','الموظفون والصلاحيات',ic('<circle cx="12" cy="7" r="4"/><path d="M5 21v-2a7 7 0 0 1 14 0v2"/>')],
   ['log','سجل النشاط',ic('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/>')],
-  ['settings','الإعدادات والنسخ',ic('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.9 1.2V21a2 2 0 1 1-4 0v-.1A1.7 1.7 0 0 0 7 19.4l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.7 1.7 0 0 0 3 13.7H3a2 2 0 1 1 0-4h.1A1.7 1.7 0 0 0 4.6 7l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A1.7 1.7 0 0 0 10.3 3V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 2.9 1.2l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0 1.2 2.9H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>')],
+  ['prefs','الإعدادات والنسخ',ic('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.9 1.2V21a2 2 0 1 1-4 0v-.1A1.7 1.7 0 0 0 7 19.4l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.7 1.7 0 0 0 3 13.7H3a2 2 0 1 1 0-4h.1A1.7 1.7 0 0 0 4.6 7l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A1.7 1.7 0 0 0 10.3 3V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 2.9 1.2l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0 1.2 2.9H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>')],
 ];
 function renderNav(cur){
   $('#nav').innerHTML=PAGES.filter(p=>can(p[0])).map(p=>`<a href="#${p[0]}" class="${p[0]===cur?'active':''}">${p[2]}<span>${p[1]}</span></a>`).join('');
@@ -444,7 +471,7 @@ VIEWS.sales=()=>{
   </div>
   ${table([{t:'رقم'},{t:'التاريخ'},{t:'العميل'},{t:'الأصناف'},{t:'الإجمالي',num:1},{t:'المدفوع',num:1},{t:'الحالة'},{t:'التوصيل'},{t:'البائع'},{t:''}],
     list.map(i=>{const T=invTotals(i);return [`<b>#${i.no}</b>`,i.date,esc(byId('customers',i.customerId)?.name||'-'),i.lines.length,money(T.total),money(invPaid(i)),invStatus(i),esc(i.delivStatus||'-'),esc(i.by||''),
-    `<button class="btn sm" onclick="viewInvoice('${i.id}')">عرض</button>`]}),'لا توجد فواتير')}`;
+    `<button class="btn sm ro-ok" onclick="viewInvoice('${i.id}')">عرض</button>`]}),'لا توجد فواتير')}`;
 };
 
 function invoiceForm(){
@@ -519,7 +546,7 @@ function viewInvoice(id){
     (!inv.void&&can('deliveries')?`<button type="button" class="btn" onclick="delivForm('${id}')">حالة التوصيل</button>`:'')+
     (!inv.void&&(ME.role==='admin'||ME.role==='accountant')?`<button type="button" class="btn danger" onclick="voidInvoice('${id}')">إلغاء الفاتورة</button>`:'')});
 }
-function printInvoice(id){$('#print').innerHTML=invoiceHTML(byId('invoices',id));window.print()}
+function printInvoice(id){if(window.self!==window.top)toast('إذا لم تظهر الطباعة: افتح ملف المنصة مباشرة في المتصفح');$('#print').innerHTML=invoiceHTML(byId('invoices',id));window.print()}
 function voidInvoice(id){
   const inv=byId('invoices',id);
   confirmBox(`إلغاء الفاتورة #${inv.no} وإرجاع الكميات إلى المخزون؟`,()=>{
@@ -595,7 +622,7 @@ VIEWS.customers=()=>{
   ${table([{t:'العميل'},{t:'الهاتف'},{t:'العنوان'},{t:'عدد الفواتير',num:1},{t:'الرصيد المستحق',num:1},{t:''}],
     list.map(c=>{const b=custBalance(c);return [`<b>${esc(c.name)}</b>`,esc(c.phone),esc(c.address),DB.invoices.filter(i=>i.customerId===c.id&&!i.void).length,
     `<span style="color:${b>0.0005?'var(--red)':'inherit'}">${money(b)}</span>`,
-    `<button class="btn sm" onclick="statement('${c.id}')">كشف حساب</button> <button class="btn sm" onclick="payForm('${c.id}')">قبض دفعة</button> <button class="btn sm" onclick="customerForm('${c.id}')">تعديل</button>`]}),'لا يوجد عملاء')}`;
+    `<button class="btn sm ro-ok" onclick="statement('${c.id}')">كشف حساب</button> <button class="btn sm" onclick="payForm('${c.id}')">قبض دفعة</button> <button class="btn sm" onclick="customerForm('${c.id}')">تعديل</button>`]}),'لا يوجد عملاء')}`;
 };
 function customerForm(id){
   const c=id?byId('customers',id):{name:'',phone:'',address:'',note:'',opening:0};
@@ -746,7 +773,7 @@ VIEWS.log=()=>{
 };
 
 /* ---- Settings ---- */
-VIEWS.settings=()=>{
+VIEWS.prefs=()=>{
   const S=DB.settings;
   $('#view').innerHTML=`<div class="grid two"><div class="card"><h3>بيانات المؤسسة (تظهر في الفواتير)</h3><form id="setF">
     <div class="field"><label>اسم المؤسسة</label><input name="company" value="${esc(S.company)}"></div>
@@ -775,6 +802,7 @@ function start(){
   try{const t=localStorage.getItem('saj_theme');if(t)document.documentElement.setAttribute('data-theme',t)}catch(e){}
   load();await ensureAdminPass();
   let sid=null;try{sid=sessionStorage.getItem('saj_me')}catch(e){}
+  if(sid==='guest'){enterGuest();return}
   const u=sid&&DB.users.find(x=>x.id===sid&&x.active);
   if(u){ME=u;start()}else $('#login').classList.remove('hidden');
 })();
